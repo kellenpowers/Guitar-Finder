@@ -5,7 +5,7 @@ import { estimateValue } from "./valuation.js";
 import { applyDistances } from "./distance.js";
 import { publishSnapshot } from "./publisher.js";
 import { applySellerNames } from "./seller-names.js";
-import { isServiceAd, isOffNiche, repeatedAdTitles } from "./listing-filter.js";
+import { isServiceAd, isOffNiche, repeatedAdTitles, conditionAdjustedValue } from "./listing-filter.js";
 import { normalizeQuery } from "./relevance.js";
 import type { ScrapedListing } from "../scrapers/base.js";
 
@@ -21,6 +21,9 @@ const CATEGORIES: Array<{ name: string; fb: string | null; cl: string | null }> 
   { name: "photo/video", fb: null, cl: "pha" },
   { name: "musical instruments", fb: "musical-instruments", cl: "msa" },
 ];
+// Owner's decision (Dec 2026): finds come from Facebook Marketplace only.
+// Flip this to true to bring Craigslist category sweeps back.
+const DISCOVERY_USE_CRAIGSLIST = false;
 const PRICE_MIN = 25; // ignore cheap junk — fees and shipping eat small flips
 const PRICE_MAX = 5000;
 const MIN_TITLE_LEN = 12; // vague titles can't be valued against comps
@@ -132,7 +135,7 @@ export async function sweepCategoriesInto(
       }
     }
 
-    if (cat.cl && clSite) {
+    if (DISCOVERY_USE_CRAIGSLIST && cat.cl && clSite) {
       try {
         batches.push({
           source: "craigslist",
@@ -261,8 +264,10 @@ export async function valueUnvalued(
     try {
       const { result, fromCache } = await estimateValue(listing.title);
       if (result) {
+        // Comps are WORKING items — a "for parts"/"as-is" listing gets its
+        // stated condition priced in before the Flip Score sees the value
         priceStmt.run(
-          listing.id, listing.title, result.estimatedValue,
+          listing.id, listing.title, conditionAdjustedValue(listing, result.estimatedValue),
           JSON.stringify(result.comparables), result.source, result.salesPerWeek ?? null
         );
         valued++;

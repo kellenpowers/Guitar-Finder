@@ -66,6 +66,54 @@ export function isJunkListing(title: string, price: number): boolean {
   return price < KEEP_PRICE_MIN || isServiceAd(title);
 }
 
+// ===== Condition discount (owner's point, Dec 2026) =====
+// Facebook gear sold "for parts", "doesn't power on", or "as-is" is worth a
+// fraction of the WORKING comps the valuer prices against — the estimate must
+// take the haircut before the Flip Score ever sees it.
+export const PARTS_VALUE_FACTOR = 0.35; // broken/parts-only: roughly a third of working value
+export const NEEDS_WORK_VALUE_FACTOR = 0.7; // as-is/untested/needs-repair: still a real discount
+
+const PARTS_RE = new RegExp(
+  "\\b(?:" +
+    [
+      "for parts", "parts only", "not working", "non[- ]?working", "broken",
+      "doesn[’']?t (?:work|power on|turn on)", "won[’']?t (?:work|power on|turn on)",
+      // bare "dead"/"blown" would hit the GOOD phrases "dead quiet" and
+      // "blown away" — require the damaged part
+      "no power", "dead (?:unit|channel|pixel|battery|short)",
+      "blown (?:speaker|driver|fuse|channel|tweeter|woofer|transformer|output)",
+      "cracked", "water damage(?:d)?",
+      "repair only", "salvage", "bad (?:screen|board|motor|channel)",
+    ].join("|") +
+    ")\\b",
+  "i"
+);
+const NEEDS_WORK_RE = new RegExp(
+  "\\b(?:" +
+    [
+      "as[- ]?is", "untested", "needs? (?:repair|work|service|servicing|fixing|tlc)",
+      "doesn[’']?t read", "intermittent", "missing (?:parts?|pieces?|knobs?|cord|remote)",
+    ].join("|") +
+    ")\\b",
+  "i"
+);
+
+export function conditionFactor(text: string): { factor: number; note: string | null } {
+  if (PARTS_RE.test(text)) return { factor: PARTS_VALUE_FACTOR, note: "parts/broken" };
+  if (NEEDS_WORK_RE.test(text)) return { factor: NEEDS_WORK_VALUE_FACTOR, note: "as-is/needs work" };
+  return { factor: 1, note: null };
+}
+
+// The value estimate comes from WORKING comps — scale it by the listing's own
+// stated condition. Used everywhere a listing's market value is recorded.
+export function conditionAdjustedValue(
+  listing: { title: string; description?: string | null },
+  estimatedValue: number
+): number {
+  const { factor } = conditionFactor(`${listing.title} ${listing.description || ""}`);
+  return Math.round(estimatedValue * factor);
+}
+
 // ===== Off-niche guard (owner's niches, Nov 2026) =====
 // Discovery stays on music gear, pro/commercial audio, cameras, and
 // electronics. The marketplace category pages still surface furniture and

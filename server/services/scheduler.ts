@@ -10,8 +10,16 @@ import { runDiscovery, DISCOVERY_CRON, sweepCategoriesInto, valueUnvalued } from
 import { applyDistances } from "./distance.js";
 import { publishSnapshot } from "./publisher.js";
 import { applySellerNames } from "./seller-names.js";
-import { isJunkListing } from "./listing-filter.js";
+import { isJunkListing, conditionAdjustedValue } from "./listing-filter.js";
 import type { Scraper, ScraperOptions, ScrapedListing } from "../scrapers/base.js";
+
+// ===== Find sources (owner's decision, Dec 2026) =====
+// Finds come from Facebook Marketplace ONLY: eBay and Reverb are national
+// (everyone sees those prices, so real local-arbitrage deals are slim there),
+// and he asked for FB-only results. Add a name back to this set to re-enable
+// a source — eBay and Reverb still power VALUATION either way; this list only
+// controls where FINDS come from.
+const FIND_SOURCES = new Set(["facebook"]);
 
 const scrapers: Scraper[] = [
   facebookScraper,
@@ -19,7 +27,7 @@ const scrapers: Scraper[] = [
   ebayScraper,
   offerUpScraper,
   reverbScraper,
-];
+].filter((s) => FIND_SOURCES.has(s.name));
 
 const activeTasks = new Map<number, cron.ScheduledTask>();
 
@@ -136,7 +144,7 @@ export async function runSearch(search: any): Promise<number> {
               db.prepare(`
                 INSERT INTO market_prices (listing_id, query, estimated_market_value, reverb_listings, value_source, sales_per_week)
                 VALUES (?, ?, ?, ?, ?, ?)
-              `).run(listingRow.id, listing.title, priceResult.estimatedValue, JSON.stringify(priceResult.comparables), priceResult.source, priceResult.salesPerWeek ?? null);
+              `).run(listingRow.id, listing.title, conditionAdjustedValue(listing, priceResult.estimatedValue), JSON.stringify(priceResult.comparables), priceResult.source, priceResult.salesPerWeek ?? null);
             }
           }
           // Rate limit real lookups; cache hits are free

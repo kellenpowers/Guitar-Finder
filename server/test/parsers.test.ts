@@ -467,6 +467,31 @@ describe("isJunkListing (service-ad filter)", () => {
     expect(isServiceAd("Bounce house for rent, weekends")).toBe(true);
   });
 
+  it("prices in the listing's own stated condition (parts/as-is discounts)", async () => {
+    const { conditionFactor, conditionAdjustedValue, PARTS_VALUE_FACTOR, NEEDS_WORK_VALUE_FACTOR } =
+      await import("../services/listing-filter.js");
+    // Broken/parts tier
+    expect(conditionFactor("Yamaha RX-V685 receiver FOR PARTS").factor).toBe(PARTS_VALUE_FACTOR);
+    expect(conditionFactor("Marantz 2270 — doesn't power on").factor).toBe(PARTS_VALUE_FACTOR);
+    expect(conditionFactor("Pioneer turntable, won’t turn on").factor).toBe(PARTS_VALUE_FACTOR); // smart apostrophe
+    expect(conditionFactor("Peavey head, blown channel").factor).toBe(PARTS_VALUE_FACTOR);
+    expect(conditionFactor("iMac 27 cracked screen").factor).toBe(PARTS_VALUE_FACTOR);
+    // As-is/needs-work tier
+    expect(conditionFactor("Tascam 388 as-is, untested").factor).toBe(NEEDS_WORK_VALUE_FACTOR);
+    expect(conditionFactor("Organ needs repair, was working last year").factor).toBe(NEEDS_WORK_VALUE_FACTOR);
+    expect(conditionFactor("CD player missing remote").factor).toBe(NEEDS_WORK_VALUE_FACTOR);
+    // Healthy listings keep full value
+    expect(conditionFactor("Fender Twin Reverb, works great, no issues").factor).toBe(1);
+    expect(conditionFactor("Complete drum kit, all parts included").factor).toBe(1);
+    expect(conditionFactor("Comes with power supply and repair manual").factor).toBe(1);
+    expect(conditionFactor("Deadmau5 poster and turntable").factor).toBe(1); // "dead" must not match inside words
+    // The adjusted value rounds and uses title + description
+    expect(conditionAdjustedValue({ title: "Receiver", description: "sold for parts" }, 400)).toBe(
+      Math.round(400 * PARTS_VALUE_FACTOR)
+    );
+    expect(conditionAdjustedValue({ title: "Receiver works perfectly" }, 400)).toBe(400);
+  });
+
   it("blocks off-niche furniture and decor, keeps the owner's niches", async () => {
     const { isOffNiche } = await import("../services/listing-filter.js");
     expect(isOffNiche("Antique furniture set, solid oak")).toBe(true);

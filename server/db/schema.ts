@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { KEEP_PRICE_MIN, isServiceAd, isOffNiche, repeatedAdTitles } from "../services/listing-filter.js";
+import { KEEP_PRICE_MIN, isServiceAd, isOffNiche, repeatedAdTitles, conditionFactor } from "../services/listing-filter.js";
 import { normalizeQuery } from "../services/relevance.js";
 
 export function initSchema(db: Database.Database): void {
@@ -83,6 +83,29 @@ export function initSchema(db: Database.Database): void {
   purgeBadgeTitleRows(db);
   purgeServiceSpamRows(db);
   purgeOffNicheRows(db);
+  rescoreConditionFlaggedRows(db);
+}
+
+// One-time cleanup #5 (Dec 2026): listings that say "for parts"/"as-is" were
+// valued against WORKING comps. Drop their value rows — the next sweep
+// re-values them with the condition discount (cache hits, so it's cheap).
+function rescoreConditionFlaggedRows(db: Database.Database): void {
+  const done = db
+    .prepare("SELECT value FROM settings WHERE key = 'condition_rescored'")
+    .get();
+  if (done) return;
+  const rows = db.prepare("SELECT id, title, description FROM listings").all() as {
+    id: number;
+    title: string;
+    description: string | null;
+  }[];
+  const flagged = rows.filter((r) => conditionFactor(`${r.title} ${r.description || ""}`).factor < 1);
+  const del = db.prepare("DELETE FROM market_prices WHERE listing_id = ?");
+  for (const r of flagged) del.run(r.id);
+  db.prepare("INSERT INTO settings (key, value) VALUES ('condition_rescored', '1')").run();
+  if (flagged.length > 0) {
+    console.log(`Queued ${flagged.length} parts/as-is listings for re-valuation with the condition discount.`);
+  }
 }
 
 // One-time cleanup #4 (Nov 2026): the owner narrowed discovery to his niches
