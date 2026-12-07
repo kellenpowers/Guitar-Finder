@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { estimateValue } from "../services/valuation.js";
+import { conditionAdjustedValue } from "../services/listing-filter.js";
 import { applyDistances } from "../services/distance.js";
 import { publishSnapshot } from "../services/publisher.js";
 import { scoreDeal } from "../services/deal-scorer.js";
@@ -15,7 +16,7 @@ function insertMarketPrice(
   db.prepare(`
     INSERT INTO market_prices (listing_id, query, estimated_market_value, reverb_listings, value_source, sales_per_week)
     VALUES (?, ?, ?, ?, ?, ?)
-  `).run(listing.id, listing.title, result.estimatedValue, JSON.stringify(result.comparables), result.source, result.salesPerWeek ?? null);
+  `).run(listing.id, listing.title, conditionAdjustedValue(listing, result.estimatedValue), JSON.stringify(result.comparables), result.source, result.salesPerWeek ?? null);
 }
 
 // Backfill valuations for listings that have none, and re-check ones whose
