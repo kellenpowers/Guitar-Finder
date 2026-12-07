@@ -84,6 +84,23 @@ export function initSchema(db: Database.Database): void {
   purgeServiceSpamRows(db);
   purgeOffNicheRows(db);
   rescoreConditionFlaggedRows(db);
+  purgeNonFacebookRows(db);
+}
+
+// One-time cleanup #6 (Dec 2026): the owner buys from Facebook Marketplace
+// only. Scraping other sources is already off (FIND_SOURCES); this clears the
+// eBay/Reverb find backlog that would otherwise linger in the dashboard and
+// hog the publish for days of freshness window.
+function purgeNonFacebookRows(db: Database.Database): void {
+  const done = db
+    .prepare("SELECT value FROM settings WHERE key = 'non_fb_rows_purged'")
+    .get();
+  if (done) return;
+  const result = db.prepare("DELETE FROM listings WHERE source != 'facebook'").run();
+  db.prepare("INSERT INTO settings (key, value) VALUES ('non_fb_rows_purged', '1')").run();
+  if (result.changes > 0) {
+    console.log(`Purged ${result.changes} non-Facebook find rows (owner buys from FB Marketplace only).`);
+  }
 }
 
 // One-time cleanup #5 (Dec 2026): listings that say "for parts"/"as-is" were

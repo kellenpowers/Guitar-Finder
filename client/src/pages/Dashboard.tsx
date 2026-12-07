@@ -65,7 +65,7 @@ const SORTS: Array<{ value: string; label: string }> = [
 // ===== Results layout (owner's Dec 2026 redesign) =====
 // "Local" means within this drive — longer hauls drop into a separate
 // "Worth the drive?" section below the nearby results on every tab.
-const LOCAL_MAX_DRIVE_MIN = 60;
+const LOCAL_MAX_DRIVE_MIN = 90; // owner: 90 minutes counts as local
 
 // One tab per unique keyword query. Discovery and area scans have no query —
 // their finds live on the Best Deals tab (everything does).
