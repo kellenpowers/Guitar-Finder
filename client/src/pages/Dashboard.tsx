@@ -62,6 +62,29 @@ const SORTS: Array<{ value: string; label: string }> = [
   { value: "recent", label: "Newest" },
 ];
 
+// ===== Results layout (owner's Dec 2026 redesign) =====
+// "Local" means within this drive — longer hauls drop into a separate
+// "Worth the drive?" section below the nearby results on every tab.
+const LOCAL_MAX_DRIVE_MIN = 60;
+
+// One tab per unique keyword query. Discovery and area scans have no query —
+// their finds live on the Best Deals tab (everything does).
+function buildQueryTabs(searches: any[]): Array<{ key: string; label: string; ids: Set<number> }> {
+  const seen = new Map<string, { key: string; label: string; ids: Set<number> }>();
+  for (const s of searches) {
+    const q = String(s.query || "").trim();
+    if (!q) continue;
+    const key = q.toLowerCase();
+    if (!seen.has(key)) seen.set(key, { key, label: q, ids: new Set() });
+    seen.get(key)!.ids.add(s.id);
+  }
+  return [...seen.values()];
+}
+
+// Unknown drive time counts as nearby — home-metro finds whose geocode failed
+// must not get buried under the far-away section
+const isNearby = (l: any) => l.drive_minutes == null || l.drive_minutes <= LOCAL_MAX_DRIVE_MIN;
+
 export default function Dashboard() {
   const [allListings, setAllListings] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -70,6 +93,15 @@ export default function Dashboard() {
   const [sortBy, setSortBy] = useState("flip");
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
   const [showIgnored, setShowIgnored] = useState(false);
+  const [searches, setSearches] = useState<any[]>([]);
+  const [tab, setTab] = useState<string>("all");
+
+  useEffect(() => {
+    api("/api/searches")
+      .then((r) => r.json())
+      .then((rows) => setSearches(Array.isArray(rows) ? rows : []))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     setLoading(true);
@@ -137,12 +169,20 @@ export default function Dashboard() {
   }
 
   const visible = allListings.filter((l) => !ignored.has(String(l.id)));
+  const queryTabs = buildQueryTabs(searches);
+  const activeTab = queryTabs.find((t) => t.key === tab) || null;
+  const inTab = (l: any) => (activeTab ? activeTab.ids.has(l.search_id) : true);
   const flips = visible.filter(meetsMarginTarget);
+  const tabFlips = flips.filter(inTab);
+  const nearby = tabFlips.filter(isNearby);
+  const farther = tabFlips.filter((l) => !isNearby(l));
   const ignoredFlips = allListings.filter(
-    (l) => ignored.has(String(l.id)) && meetsMarginTarget(l)
+    (l) => ignored.has(String(l.id)) && meetsMarginTarget(l) && inTab(l)
   );
   const valuedCount = visible.filter((l) => l.estimated_market_value != null).length;
   const trips = groupByTrip(visible);
+  const flipCountFor = (t: { ids: Set<number> } | null) =>
+    t ? flips.filter((l) => t.ids.has(l.search_id)).length : flips.length;
 
   return (
     <div>
@@ -153,7 +193,9 @@ export default function Dashboard() {
           </h1>
           <p className="text-sm text-gray-500 mt-1">
             {view === "top"
-              ? `${allListings.length} listings found / ${valuedCount} valued / ${flips.length} flips at ${BASE_MARGIN * 100}%+ margin (${SMALL_ITEM_MARGIN * 100}% under $${MARGIN_BREAKPOINT})`
+              ? activeTab
+                ? `"${activeTab.label}" — ${nearby.length} nearby, ${farther.length} farther out, all at ${BASE_MARGIN * 100}%+ margin`
+                : `${allListings.length} listings found / ${valuedCount} valued / ${flips.length} flips at ${BASE_MARGIN * 100}%+ margin (${SMALL_ITEM_MARGIN * 100}% under $${MARGIN_BREAKPOINT})`
               : `${trips.length} towns with pickups meeting your margin — one drive grabs them all`}
             {isCloud && updatedAgo() && (
               <span className="text-gray-400"> · {updatedAgo()}</span>
@@ -191,8 +233,28 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {view === "top" && queryTabs.length > 0 && (
+        <div className="flex gap-1.5 flex-wrap mb-4">
+          <button
+            onClick={() => setTab("all")}
+            className={`px-3 py-1.5 text-sm rounded-full border ${!activeTab ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-gray-600 hover:bg-gray-50"}`}
+          >
+            Best Deals ({flipCountFor(null)})
+          </button>
+          {queryTabs.map((t) => (
+            <button
+              key={t.key}
+              onClick={() => setTab(t.key)}
+              className={`px-3 py-1.5 text-sm rounded-full border capitalize ${activeTab?.key === t.key ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-gray-600 hover:bg-gray-50"}`}
+            >
+              {t.label} ({flipCountFor(t)})
+            </button>
+          ))}
+        </div>
+      )}
+
       {view === "top" ? (
-        flips.length === 0 ? (
+        tabFlips.length === 0 ? (
           <div className="text-center py-12 bg-white rounded-lg border">
             {allListings.length === 0 ? (
               <>
@@ -207,6 +269,10 @@ export default function Dashboard() {
                   .
                 </p>
               </>
+            ) : activeTab ? (
+              <p className="text-gray-500">
+                No flips for "{activeTab.label}" yet — that search keeps running.
+              </p>
             ) : (
               <>
                 <p className="text-gray-500">
@@ -223,11 +289,28 @@ export default function Dashboard() {
             )}
           </div>
         ) : (
-          <div className="space-y-3">
-            {flips.map((listing) => (
-              <ListingCard key={listing.id} listing={listing} onIgnore={handleIgnore} />
-            ))}
-          </div>
+          <>
+            <div className="space-y-3">
+              {nearby.map((listing) => (
+                <ListingCard key={listing.id} listing={listing} onIgnore={handleIgnore} />
+              ))}
+            </div>
+            {farther.length > 0 && (
+              <div className="mt-8">
+                <div className="flex items-baseline gap-2 mb-3">
+                  <h2 className="text-lg font-semibold">Worth the drive?</h2>
+                  <span className="text-sm text-gray-500">
+                    over {LOCAL_MAX_DRIVE_MIN} min away — the profit numbers already include the trip
+                  </span>
+                </div>
+                <div className="space-y-3">
+                  {farther.map((listing) => (
+                    <ListingCard key={listing.id} listing={listing} onIgnore={handleIgnore} />
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
         )
       ) : trips.length === 0 ? (
         <div className="text-center py-12 bg-white rounded-lg border">
